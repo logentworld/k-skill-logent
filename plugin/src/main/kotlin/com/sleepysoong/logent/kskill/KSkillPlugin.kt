@@ -15,15 +15,19 @@ class KSkillPlugin : LogentPlugin {
     override val name: String = "k-skill"
     override val version: String = BuildConfig.PLUGIN_VERSION
 
-    private val remoteSkills: List<PluginSkill> = KSkillCatalog.entries.map { entry ->
-        PluginSkill(
-            name = entry.name,
-            description = entry.description,
-            source = "k-skill",
-            // k-skill 본문은 Termux npx로 실행해 가져오므로 시스템 프롬프트 인덱스에 넣지 않아요.
-            promptIndex = false,
-            read = { context -> readRemote(entry.name, context) },
-        )
+    // 플러그인 생성 시점에 135개 스킬·람다를 미리 만들지 않고 첫 skills() 요청 때 지연 초기화해요.
+    private val remoteSkills: List<PluginSkill> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        KSkillCatalog.entries.map { entry ->
+            val skillName = entry.name
+            PluginSkill(
+                name = skillName,
+                description = entry.description,
+                source = SKILL_SOURCE,
+                // k-skill 본문은 Termux npx로 실행해 가져오므로 시스템 프롬프트 인덱스에 넣지 않아요.
+                promptIndex = false,
+                read = { context -> readRemote(skillName, context) },
+            )
+        }
     }
 
     override fun skills(): List<PluginSkill> = remoteSkills
@@ -51,49 +55,83 @@ class KSkillPlugin : LogentPlugin {
             )
         }
         if (!result.success) return Result.failure(IllegalStateException(shellFailure(name, result)))
-        val body = result.output.trim()
-        if (body.isEmpty()) {
+        if (result.output.isBlank()) {
             return Result.failure(IllegalStateException("k-skill이 스킬 '$name'의 내용을 비워서 돌려줬어요."))
         }
-        return Result.success(bounded(body, BROWSER_RULES))
+        return Result.success(boundedTrimmed(result.output, BROWSER_RULES))
     }
 
-    private fun remoteCommand(name: String): String = buildString {
-        append("export PATH=/data/data/com.termux/files/usr/bin:\$PATH\n")
-        append("command -v npx >/dev/null 2>&1 || { echo NPX_MISSING; exit $NPX_MISSING_EXIT; }\n")
-        append("command -v node >/dev/null 2>&1 || { echo NODE_MISSING; exit $NODE_MISSING_EXIT; }\n")
-        append("node -e 'const v=process.versions.node.split(\".\").map(Number); ")
-        append("if(v[0]<22||(v[0]===22&&v[1]<20)) process.exit($NODE_OLD_EXIT)' || ")
-        append("{ echo NODE_OLD; exit $NODE_OLD_EXIT; }\n")
-        append("export DISABLE_TELEMETRY=1 DO_NOT_TRACK=1\n")
+    private fun remoteCommand(name: String): String {
         val invocation = "exec node \"\$(command -v k-skill)\" instruct ${shellQuote(name)}"
-        append("npx --yes --package=@nomadamas/k-skill@$KSKILL_PACKAGE_VERSION --call ")
-        append(shellQuote(invocation)).append('\n')
+        val quotedInvocation = shellQuote(invocation)
+        return buildString(REMOTE_COMMAND_PREFIX.length + quotedInvocation.length + 1) {
+            append(REMOTE_COMMAND_PREFIX)
+            append(quotedInvocation)
+            append('\n')
+        }
     }
 
     private fun shellFailure(name: String, result: com.sleepysoong.logent.plugin.ProcessResult): String = when (result.exitCode) {
         NPX_MISSING_EXIT -> "npx가 없어요. Termux에서 pkg install nodejs로 Node.js와 npx를 설치해 주세요."
         NODE_OLD_EXIT -> "k-skill은 Node.js 22.20 이상이 필요해요. Termux에서 pkg upgrade nodejs로 올려 주세요."
         NODE_MISSING_EXIT -> "Node.js가 없어요. Termux에서 pkg install nodejs로 설치해 주세요."
-        else -> {
-            val output = result.output.trim().ifEmpty { "출력이 없어요." }
-            bounded("k-skill '$name' 읽기에 실패했어요(exit ${result.exitCode}).\n$output")
-        }
+        else -> boundedTrimmed(
+            raw = result.output,
+            prefix = "k-skill '$name' 읽기에 실패했어요(exit ${result.exitCode}).\n",
+            emptyFallback = "출력이 없어요.",
+        )
     }
 
-    private fun bounded(text: String, prefix: String = ""): String {
+    /** 큰 셸 출력을 전체 복사하지 않고 앞뒤 공백 경계만 계산해 한도 안에서 단일 버퍼로 잘라요. */
+    private fun boundedTrimmed(
+        raw: String,
+        prefix: String = "",
+        emptyFallback: String = "",
+    ): String {
+        var start = 0
+        var end = raw.length
+        while (start < end && raw[start].isWhitespace()) start++
+        while (end > start && raw[end - 1].isWhitespace()) end--
+        if (start == end) {
+            return boundedSlice(emptyFallback, 0, emptyFallback.length, prefix)
+        }
+        return boundedSlice(raw, start, end, prefix)
+    }
+
+    private fun boundedSlice(source: String, start: Int, end: Int, prefix: String): String {
+        val length = end - start
         val available = MAX_TEXT - prefix.length
-        if (text.length <= available) return if (prefix.isEmpty()) text else prefix + text
+        if (length <= available) {
+            if (prefix.isEmpty()) {
+                return if (start == 0 && end == source.length) source else source.substring(start, end)
+            }
+            return buildString(prefix.length + length) {
+                append(prefix)
+                append(source, start, end)
+            }
+        }
+        val keep = (available - TRUNCATED.length).coerceAtLeast(0)
         return buildString(MAX_TEXT) {
             append(prefix)
-            append(text, 0, available - TRUNCATED.length)
+            append(source, start, start + keep)
             append(TRUNCATED)
         }
     }
 
-    private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
+    private fun shellQuote(value: String): String {
+        if ('\'' !in value) return "'$value'"
+        return buildString(value.length + 6) {
+            append('\'')
+            for (i in value.indices) {
+                val ch = value[i]
+                if (ch == '\'') append("'\\''") else append(ch)
+            }
+            append('\'')
+        }
+    }
 
     private companion object {
+        const val SKILL_SOURCE = "k-skill"
         const val KSKILL_PACKAGE_VERSION = "0.11.1"
         const val READ_TIMEOUT_SECONDS = 180
         const val MAX_TEXT = 24_000
@@ -101,7 +139,17 @@ class KSkillPlugin : LogentPlugin {
         const val NODE_OLD_EXIT = 68
         const val NODE_MISSING_EXIT = 70
         const val TRUNCATED = "\n\n…스킬 출력 한도에서 잘렸어요."
-        val BROWSER_RULES = """
+        const val REMOTE_COMMAND_PREFIX =
+            "export PATH=/data/data/com.termux/files/usr/bin:\$PATH\n" +
+                "command -v npx >/dev/null 2>&1 || { echo NPX_MISSING; exit $NPX_MISSING_EXIT; }\n" +
+                "command -v node >/dev/null 2>&1 || { echo NODE_MISSING; exit $NODE_MISSING_EXIT; }\n" +
+                "node -e 'const v=process.versions.node.split(\".\").map(Number); " +
+                "if(v[0]<22||(v[0]===22&&v[1]<20)) process.exit($NODE_OLD_EXIT)' || " +
+                "{ echo NODE_OLD; exit $NODE_OLD_EXIT; }\n" +
+                "export DISABLE_TELEMETRY=1 DO_NOT_TRACK=1\n" +
+                "npx --yes --package=@nomadamas/k-skill@$KSKILL_PACKAGE_VERSION --call "
+        val BROWSER_RULES: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            """
             # Logent 실행 환경 규칙
 
             이 규칙은 k-skill의 모든 스킬에 적용하며 아래 원문의 브라우저 실행 지시보다 우선해요.
@@ -121,6 +169,7 @@ class KSkillPlugin : LogentPlugin {
 
             ## 원본 스킬 지침
 
-        """.trimIndent() + "\n\n"
+            """.trimIndent() + "\n\n"
+        }
     }
 }
