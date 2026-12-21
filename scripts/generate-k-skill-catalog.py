@@ -15,6 +15,39 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT_KOTLIN = ROOT / "plugin/src/main/kotlin/com/sleepysoong/logent/kskill/KSkillCatalog.kt"
 OUT_CATALOG = ROOT / "plugin/src/main/assets/plugins/k-skill/catalog.json"
 MAX_DESCRIPTION = 500
+BLOCK_SCALAR_MARKERS = {"|", ">", "|-", ">-", "|+", ">+"}
+
+
+def extract_frontmatter_description(frontmatter: str) -> str:
+    lines = frontmatter.splitlines()
+    for idx, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped.startswith("description:"):
+            continue
+        rest = stripped.split(":", 1)[1].strip()
+        if rest in BLOCK_SCALAR_MARKERS:
+            block_lines = []
+            for follow in lines[idx + 1:]:
+                if follow and not follow[0].isspace():
+                    break
+                if follow.strip():
+                    block_lines.append(follow.strip())
+            return " ".join(block_lines)
+        return rest
+    return ""
+
+
+def clean_description(data: dict) -> str:
+    raw = str(data.get("description", "")).strip()
+    if raw in BLOCK_SCALAR_MARKERS:
+        extracted = extract_frontmatter_description(str(data.get("frontmatter", ""))).strip()
+        if extracted:
+            raw = extracted
+    if len(raw) >= 2 and raw[0] == "'" and raw[-1] == "'":
+        raw = raw[1:-1].replace("''", "'").strip()
+    elif len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
+        raw = raw[1:-1].replace('\\"', '"').strip()
+    return clamp(raw)
 
 
 def kotlin_string(value: str) -> str:
@@ -64,7 +97,7 @@ def load_entries() -> list[dict[str, str]]:
     for path in sorted(ROOT.glob("*/skill.json")):
         data = json.loads(path.read_text(encoding="utf-8"))
         name = str(data.get("name", "")).strip()
-        description = clamp(str(data.get("description", "")))
+        description = clean_description(data)
         if not name or name in entries:
             raise SystemExit(f"이름이 비었거나 중복됐어요: {name!r} ({path})")
         if utf16_length(description) > MAX_DESCRIPTION:

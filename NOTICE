@@ -10,26 +10,13 @@
 ## Logent 변경
 
 - `logent` 브랜치에서만 Android library 플러그인과 패키징 스크립트를 추가했어요.
-- upstream `*/skill.json`을 읽어 `catalog.json`과 `KSkillCatalog.kt`를 생성하고, 테스트가
-  생성 결과와 upstream 메타데이터가 같은지 확인해요. 원본 스킬 본문은 복사하지 않고 npx로 읽어요.
+- upstream `*/skill.json`을 읽어 `catalog.json`과 `KSkillCatalog.kt`를 생성해요. 원본 스킬 본문은 복사하지 않고 npx로 읽어요.
 - 플러그인 ID는 `com.sleepysoong.logent.k-skill`이며, 노출하는 스킬은 upstream 카탈로그와 같아요.
 - 플러그인 코드는 GPL-3.0이고 upstream 스킬 자산은 MIT 라이선스를 그대로 따라요.
-
-## 1.0.3
-
-- 공통 정의 파일 `logent-plugin.json`에 키 `sleepysoong:k_skill`과 두 필수 참조 `sleepysoong:browser_use`·`sleepysoong:computer_use`를 선언하고 서명 manifest의 `key`·`requires`로 전달해요.
-- Logent 0.0.84 이상과 API 4를 유지해요. 참조는 계정·조직·Android ID에서 추론하지 않으며 누락·비활성·충돌 시 소비자인 k-skill 기여를 제외해요. 자동 설치나 실행기 준비는 하지 않아요.
+- 공통 정의 파일 `logent-plugin.json`에 키 `sleepysoong:k_skill`과 빈 `dependencies`(`[]`)를 선언하고, `.lpg` manifest의 `key`·`requires`에 그대로 기록해요. `browser_use`·`computer_use`는 Logent 코어 내장 도구이므로 별도 플러그인 의존성을 요구하지 않아요.
+- `plugin-api.lock`으로 `com.sleepysoong.logent:logent-plugin-api:5.0.1`을 고정하고 API 4 계약을 유지해요. `.lpg`는 별도 서명 없이 패키징해요.
 - 패키징 CLI는 `--definition logent-plugin.json`을 사용해요. upstream 원문·라이선스·원본 경로는 유지해요.
-
-## 1.0.2
-
-- `browser-use`를 서명 manifest의 필수 의존성으로 선언하고, 누락·비활성 상태에서는 코어가 k-skill 기여만 제외하도록 했어요.
-- 모든 스킬 본문 앞에 Logent 실행 환경 규칙을 붙여 브라우저 작업을 정식 `browser_use`로 위임했어요. CLI-first·helper 필수 실행·로컬/원격 브라우저 fallback을 대체하며 HTTP 전용 조회와 원문의 승인 경계는 유지해요.
+- 모든 스킬 본문 앞에 Logent 실행 환경 규칙을 붙여 브라우저 작업을 코어 내장 `browser_use`로, 픽셀·스크린샷 확인을 코어 내장 `computer_use`로 위임해요. CLI-first·helper 필수 실행·로컬/원격 브라우저 fallback을 대체하며 HTTP 전용 조회와 원문의 승인 경계는 유지해요.
 - 원문 본문이 비었거나 읽기 프로세스가 실패했을 때 공통 규칙만 있는 성공으로 반환하지 않고, 출력 한도를 넘어도 규칙과 원문 순서를 보존하는 회귀를 추가했어요.
-- 실제 Termux Chromium으로 번개장터 검색·상품 상세, 숲나들e 로그인 화면, 전기차 보조금 현황을 확인했어요.
-
-## 1.0.1
-
 - npm 캐시의 k-skill 진입점을 Node.js로 실행해 Android의 Unix shebang 경로 의존을 제거했어요.
-- 전역 CLI 없이 잘못된 shebang을 가진 로컬 npm 진입점에서 공식 스킬 본문을 읽는 회귀 검증을 추가했어요.
-- 본문 읽기와 외부 CLI 실행을 구분하고 bunjang-cli의 Playwright Android 미지원 제한을 문서화했어요.
+- 실제 Termux Chromium으로 번개장터 검색·상품 상세, 숲나들e 로그인 화면, 전기차 보조금 현황을 확인했어요.
